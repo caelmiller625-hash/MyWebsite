@@ -1,0 +1,182 @@
+/* =====================================================================
+   fromscratch.css  -  written from scratch (no Bootstrap, no theme code)
+   Which rule satisfies which requirement (for the quiz):
+   - Own stylesheet created ......... this file, linked in scratch.html <head>
+   - 4+ style rules ................. 30+ rules below
+   - font COLOR ..................... body { color }, .header h1 { color }, .nav a { color } ...
+   - font FAMILY .................... body { font-family }, .header h1 { font-family }
+   - 3+ styled <div>s with classes .. .header, .nav, .content, .section, .gallery, .footer
+   - div POSITIONING ................ .nav { position: sticky; top: 0 }  (explicit position)
+                                      .gallery { display: grid }  and  .layout { display: flex }
+   - custom BACKGROUND color ........ body { background-color: #F5F5F5 }
+   ===================================================================== */
+
+/* ---- base ---- */
+body {
+  margin: 0;
+  background-color: #F5F5F5;            /* custom background color (light gray) */
+  color: #1a1a1a;                       /* font color: near-black on light gray */
+  font-family: Arial, Helvetica, sans-serif;  /* font family */
+  font-size: 1.0625rem;                 /* 17px, above the 16px minimum */
+  line-height: 1.6;
+}
+
+a { color: #0062B8; }
+a:hover { color: #002E5D; }
+
+/* ---- header div ---- */
+.header {
+  background-color: #002E5D;            /* BYU navy */
+  color: #FFFFFF;
+  text-align: center;
+  padding: 2.5rem 1rem 2rem;
+}
+
+.header h1 {
+  margin: 0 0 .5rem;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 2.5rem;
+  color: #FFFFFF;
+}
+
+.header p { margin: 0; color: #DCE8F5; }
+
+/* ---- sticky nav div (position: sticky keeps it on screen while scrolling) ---- */
+.nav {
+  position: sticky;                     /* explicit position property */
+  top: 0;
+  z-index: 10;
+  display: flex;                        /* flex lays the links in a row */
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .25rem 1.25rem;
+  background-color: #0062B8;            /* BYU royal */
+  padding: .75rem 1rem;
+}
+
+.nav a {
+  color: #FFFFFF;
+  font-weight: bold;
+  text-decoration: none;
+  padding: .25rem .5rem;
+}
+
+.nav a:hover { text-decoration: underline; color: #FFFFFF; }
+
+/* ---- page layout: main column + sidebar side by side ---- */
+.layout {
+  display: flex;
+  gap: 1.5rem;
+  max-width: 1100px;
+  margin: 1.5rem auto;
+  padding: 0 1rem;
+  align-items: flex-start;
+}
+
+.content { flex: 1 1 0; min-width: 0; }
+
+.sidebar {
+  flex: 0 0 260px;
+  position: sticky;                     /* sidebar stays in view next to long content */
+  top: 4.5rem;
+  background-color: #FFFFFF;
+  border-top: 5px solid #002E5D;
+  padding: 1rem 1.25rem;
+}
+
+.sidebar h2 { margin-top: 0; font-size: 1.25rem; color: #002E5D; }
+.sidebar ul { padding-left: 1.2rem; margin: 0; }
+
+/* ---- content sections ---- */
+.section {
+  background-color: #FFFFFF;
+  margin-bottom: 1.5rem;
+  padding: 1.25rem 1.5rem;
+  border-radius: 6px;
+}
+
+.section h2 {
+  margin: -1.25rem -1.5rem 1rem;        /* stretch the navy bar across the card */
+  padding: .6rem 1.5rem;
+  background-color: #002E5D;
+  color: #FFFFFF;
+  font-size: 1.4rem;
+  border-radius: 6px 6px 0 0;
+}
+
+.section h3 { color: #002E5D; margin-bottom: .25rem; }
+
+.split li { margin-bottom: .75rem; }
+.split ul { margin-top: .25rem; }
+
+.back-to-top { text-align: right; margin: .5rem 0 0; font-size: 1rem; }
+
+/* ---- photo gallery (CSS grid: 3 columns on desktop, 1 on phones) ---- */
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+}
+
+.gallery figure { margin: 0; }
+
+.gallery img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 6px;
+  border: 3px solid #002E5D;
+}
+
+.gallery figcaption { font-size: 1rem; margin-top: .4rem; color: #333333; }
+
+/* ---- video and Tableau: responsive embeds ---- */
+.video-wrap {
+  position: relative;                   /* so the absolutely positioned iframe fills it */
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+.video-wrap iframe {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  border: 0;
+}
+
+.tableau-wrap iframe { width: 100%; height: 800px; border: 1px solid #C9D3DF; }
+
+/* ---- web app call-to-action ---- */
+.app-card { text-align: center; }
+
+.app-button {
+  display: inline-block;
+  background-color: #002E5D;
+  color: #FFFFFF;
+  font-size: 1.3rem;
+  font-weight: bold;
+  text-decoration: none;
+  padding: .9rem 1.75rem;
+  border-radius: 8px;
+}
+
+.app-button:hover { background-color: #0062B8; color: #FFFFFF; }
+
+/* ---- footer div ---- */
+.footer {
+  background-color: #002E5D;
+  color: #FFFFFF;
+  text-align: center;
+  padding: 1.25rem 1rem;
+}
+
+.footer a { color: #FFFFFF; }
+
+/* ---- phones ---- */
+@media (max-width: 800px) {
+  .layout { flex-direction: column; }
+  .sidebar { position: static; flex-basis: auto; width: auto; align-self: stretch; }
+  .gallery { grid-template-columns: 1fr; }
+  .header h1 { font-size: 2rem; }
+  .tableau-wrap iframe { height: 600px; }
+}
