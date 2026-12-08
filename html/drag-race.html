@@ -74,6 +74,12 @@
   .chip.Perfect { background: #0a7a2f; } .chip.Good { background: #0062B8; } .chip.Early { background: #8a5a00; } .chip.Late { background: #b00020; }
   .actions { display: flex; gap: .75rem; flex-wrap: wrap; }
   .note { font-size: .95rem; color: var(--muted); }
+  .slipwrap { overflow-x: auto; }
+  table.slip { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.slip th, table.slip td { padding: .35rem .5rem; border-bottom: 1px solid #c4cfdb; text-align: right; }
+  table.slip th:first-child, table.slip td:first-child { text-align: left; }
+  table.slip th { background: var(--navy); color: #fff; }
+  table.slip td.you { font-weight: bold; }
 
   @media (max-width: 760px) {
     .hero, .dash { grid-template-columns: 1fr; }
@@ -102,7 +108,7 @@
       <div class="card">
         <!-- CAEL-EDIT: change the game title here -->
         <h1>Stingray Strip: C7 Drag Race</h1>
-        <p>Race a quarter mile in my 2015 Corvette C7 Stingray Z51. Launch on green, then hit <b>SPACE</b> (or tap the big button) to shift through all 7 gears.</p>
+        <p>Race a quarter mile in my 2015 Corvette C7 Stingray Z51. <b>Launch control:</b> HOLD <b>SPACE</b> (or press and hold the big button) to rev, aim for the yellow band on the tach, and release on green. Too low bogs, too high spins the tires. Then tap <b>SPACE</b> to shift through all 7 gears.</p>
         <h3>Choose your opponent</h3>
         <div class="opp-list" id="oppList"></div>
         <button id="stageBtn" class="stage-btn">Stage &#127937;</button>
@@ -157,6 +163,8 @@
         <div class="readout"><b id="resTrap">-</b><span>Trap speed (mph)</span></div>
         <div class="readout"><b id="resRT">-</b><span>Reaction (sec)</span></div>
       </div>
+      <h3>Time slip</h3>
+      <div class="slipwrap"><table class="slip" id="slipTable"></table></div>
       <h3>Shift grades</h3>
       <div class="chips" id="resChips"></div>
       <p id="resBest" class="note"></p>
@@ -206,6 +214,13 @@ const DRAG = 0.000145;      // air drag grows with speed squared
 const SHIFT_CUT = 0.13;     // seconds of no power while the clutch is in
 const MPH_TO_FPS = 1.46667;
 
+// ---- launch control: hold SPACE at the line to rev, release on green to launch ----
+const REV_RATE = 2200;       // RPM per second gained while SPACE is held
+const REV_MAX = 6200;        // you can't rev past this while staged
+// CAEL-EDIT: the launch RPM sweet spot. Below it the engine bogs down; above it the tires spin.
+const LAUNCH_ZONE = { low: 3800, high: 4800 };
+const LAUNCH_EFFECT_T = 1.2; // seconds a bad launch keeps hurting you
+
 // Torque curve: [rpm, relative torque]. The LT1 makes lots of torque low in the rev range.
 const TORQUE = [[0,0.55],[1000,0.62],[2000,0.76],[3000,0.88],[4000,0.97],[4600,1.0],[5600,0.98],[6400,0.9],[7000,0.8]];
 function torqueAt(rpm) {
@@ -219,14 +234,17 @@ function torqueAt(rpm) {
 }
 
 function newCar(power) {
-  return { power, v: 0, d: 0, gear: 1, rpm: IDLE_RPM, cut: 0, boost: 0, limiterT: 0, launched: false, t: 0, shifts: [], finished: false, et: 0, trap: 0 };
+  return { power, v: 0, d: 0, gear: 1, rpm: IDLE_RPM, cut: 0, boost: 0, limiterT: 0, launched: false, t: 0, shifts: [], finished: false, et: 0, trap: 0,
+    launchRpm: LAUNCH_RPM, launchMul: 1, launchCapMul: 1, launchGrade: "Perfect", marks: {} };
 }
 
 // Advance one car by dt seconds. Returns nothing; updates the car object.
 function stepCar(c, dt) {
+  const d0 = c.d, v0 = c.v, t0 = c.t;
   c.t += dt;
+  const slipRpm = c.t < 0.6 ? c.launchRpm : LAUNCH_RPM;   // your launch RPM sets the clutch-slip RPM for the first 0.6 s
   let rpm = c.v * RATIO[c.gear];
-  if (c.gear === 1 && rpm < LAUNCH_RPM) rpm = LAUNCH_RPM;  // clutch slip off the line
+  if (c.gear === 1 && rpm < slipRpm) rpm = slipRpm;       // clutch slip off the line
   if (rpm > ZONE.limiter) rpm = ZONE.limiter;             // rev limiter
   c.rpm = rpm;
   let a = 0;
@@ -234,13 +252,24 @@ function stepCar(c, dt) {
   if (onLimiter) c.limiterT += dt;
   if (c.cut > 0) { c.cut -= dt; }
   else if (!onLimiter) {
-    a = K_ACCEL * c.power * (c.boost > 0 ? 1.1 : 1) * torqueAt(rpm) * RATIO[c.gear];
-    a = Math.min(a, TRACTION_CAP * Math.min(c.power, 1.04));
+    const bad = c.t < LAUNCH_EFFECT_T;                    // a bad launch only hurts at the start
+    a = K_ACCEL * c.power * (c.boost > 0 ? 1.1 : 1) * (bad ? c.launchMul : 1) * torqueAt(rpm) * RATIO[c.gear];
+    a = Math.min(a, TRACTION_CAP * Math.min(c.power, 1.04) * (bad ? c.launchCapMul : 1));
   }
   if (c.boost > 0) c.boost -= dt;
   a -= DRAG * c.v * c.v;
   c.v = Math.max(0, c.v + a * dt);
   c.d += c.v * MPH_TO_FPS * dt;
+  // time-slip marks (interpolated between steps): 60 ft, 0-60 mph, 1/8 mile
+  mark(c, "ft60", 60, d0, c.d, v0, c.v, t0, dt);
+  mark(c, "zero60", 60, v0, c.v, v0, c.v, t0, dt);
+  mark(c, "eighth", 660, d0, c.d, v0, c.v, t0, dt);
+}
+// Record the time and speed at the moment x (distance or speed) first passes target.
+function mark(c, name, target, x0, x1, v0, v1, t0, dt) {
+  if (c.marks[name] || x1 < target || x1 === x0) return;
+  const f = (target - x0) / (x1 - x0);
+  c.marks[name] = { t: t0 + dt * f, v: v0 + (v1 - v0) * f };
 }
 
 // Grade a shift by the RPM when it happened.
@@ -260,6 +289,18 @@ function upshift(c) {
   c.boost = grade === "Perfect" ? 1.0 : 0;           // perfect shift = brief speed bonus
   c.limiterT = 0;
   return grade;
+}
+
+// Launch grade from the RPM you released at. Bog = low RPM, Wheelspin = high RPM.
+function applyLaunch(c, rpm) {
+  c.launchRpm = rpm; c.launchMul = 1; c.launchCapMul = 1;
+  if (rpm < LAUNCH_ZONE.low) {
+    c.launchGrade = "Bogged";
+    c.launchMul = 0.55 + 0.45 * Math.max(0, rpm - IDLE_RPM) / (LAUNCH_ZONE.low - IDLE_RPM);
+  } else if (rpm > LAUNCH_ZONE.high) {
+    c.launchGrade = "Wheelspin";
+    c.launchCapMul = Math.max(0.5, 1 - 0.5 * (rpm - LAUNCH_ZONE.high) / (REV_MAX - LAUNCH_ZONE.high));
+  } else c.launchGrade = "Perfect";
 }
 // PHYSICS-END
 
@@ -395,7 +436,7 @@ function drawTrack() {
   c.fillText(selectedOpp.name, 12, laneY[0] + 32); c.fillText("Cael's C7", 12, laneY[1] + 32);
 }
 
-function drawTach(rpm, gear) {
+function drawTach(rpm, gear, showLaunch) {
   const c = kctx, W = tach.width, cx = W / 2, cy = W / 2 + 10, R = 125;
   const cs = getComputedStyle(document.body);
   c.clearRect(0, 0, W, W);
@@ -406,6 +447,7 @@ function drawTach(rpm, gear) {
   arc(0, ZONE.perfectLow, "#3a4452");               // cruising
   arc(ZONE.perfectLow, ZONE.redline, "#19d34c");    // shift zone (perfect)
   arc(ZONE.redline, MAXR, "#e02424");               // redline / limiter
+  if (showLaunch) { c.strokeStyle = "#ffd400"; c.lineWidth = 6; c.beginPath(); c.arc(cx, cy, R + 7, ang(LAUNCH_ZONE.low), ang(LAUNCH_ZONE.high)); c.stroke(); } // yellow = launch sweet spot
   c.fillStyle = "#fff"; c.font = "bold 16px Arial"; c.textAlign = "center"; c.textBaseline = "middle";
   for (let k = 0; k <= 7; k++) { const a = ang(k * 1000), rr = R - 34; c.fillText(String(k), cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
   c.font = "12px Arial"; c.fillText("RPM x1000", cx, cy + 52);
@@ -420,6 +462,7 @@ function drawTach(rpm, gear) {
    RACE FLOW
    ===================================================================== */
 let timers = [], rafId = 0, greenAt = 0, launchAt = null, oppRT = 0, oppShiftTarget = 6000, lastFrame = 0, raceT = 0;
+let holding = false, liveRpm = IDLE_RPM;   // launch control: is SPACE held, and the RPM it has revved to
 
 function clearTimers() { timers.forEach(clearTimeout); timers = []; cancelAnimationFrame(rafId); }
 function setBulbs(a1, a2, a3, g, r) {
@@ -427,47 +470,67 @@ function setBulbs(a1, a2, a3, g, r) {
   $("bg").classList.toggle("on", g); $("br").classList.toggle("on", r);
 }
 function setBtn(text) { $("shiftBtn").textContent = text; }
+function refreshBtn() {
+  if (state === "tree") setBtn(holding ? "REVVING... release on GREEN" : "HOLD to rev (release on green)");
+  else if (state === "racing") setBtn(player.launched ? "SHIFT!" : holding ? "RELEASE to launch!" : "HOLD, then release!");
+}
 
 function stageRace() {
   clearTimers();
   startEngine();
   if (document.activeElement) document.activeElement.blur();   // so SPACE doesn't "click" the last button
   player = newCar(PLAYER.power); opp = newCar(selectedOpp.power);
-  launchAt = null; camScroll = 0; raceT = 0;
+  applyLaunch(opp, 4300 + (Math.random() - 0.5) * 600);        // the AI always launches in the sweet spot
+  launchAt = null; camScroll = 0; raceT = 0; holding = false; liveRpm = IDLE_RPM;
   oppRT = Math.max(0.1, selectedOpp.rt + (Math.random() - 0.5) * 0.1);
   oppShiftTarget = selectedOpp.shift;
   state = "tree";
   showScreen("raceScreen");
   setBulbs(false, false, false, false, false);
-  $("msg").textContent = "Staged. Wait for the green light...";
-  setBtn("WAIT FOR GREEN");
-  updateReadouts(); drawTrack(); drawTach(IDLE_RPM, 0);
+  $("msg").style.color = "";
+  $("msg").textContent = "Staged. HOLD SPACE to rev into the yellow band, release on green.";
+  refreshBtn();
+  updateReadouts(); drawTrack(); drawTach(IDLE_RPM, 0, true);
   engineSound(IDLE_RPM, 0, false);
+  lastFrame = performance.now();
+  rafId = requestAnimationFrame(loop);                          // one loop runs the whole staging + race
   // Christmas tree: three ambers half a second apart, then green (CAEL-EDIT: change the 500 to tune the tree)
   const start = 900 + Math.random() * 1000;
   [0, 1, 2].forEach(i => timers.push(setTimeout(() => { setBulbs(i >= 0, i >= 1, i >= 2, false, false); beep(520, 0.12); }, start + i * 500)));
   timers.push(setTimeout(() => {
     setBulbs(false, false, false, true, false); beep(880, 0.25);
-    greenAt = performance.now(); state = "racing"; lastFrame = greenAt;
-    $("msg").textContent = "GO!"; setBtn("LAUNCH!");
-    rafId = requestAnimationFrame(loop);
+    greenAt = performance.now(); state = "racing";
+    $("msg").textContent = "GO!"; refreshBtn();
   }, start + 1500 + 500));
 }
 
-// One button for everything: SPACE key, mouse click, or finger tap
-function pressAction() {
-  if (state === "tree") { foul(); return; }                    // jumped the light
-  if (state !== "racing") return;
-  if (!launchAt) {                                             // first press = launch
-    launchAt = performance.now();
-    player.launched = true;
-    player.rt = (launchAt - greenAt) / 1000;
-    $("msg").textContent = "Reaction time: " + player.rt.toFixed(3) + " s";
-    setBtn("SHIFT!");
+// ONE control for everything: SPACE key, mouse, or finger on the big button.
+// Before launch: hold = rev, release = launch.  After launch: each press = shift up.
+function pressDown() {
+  if (state !== "tree" && state !== "racing") return;
+  if (state === "racing" && player.launched) {                 // already launched: this press is a shift
+    const g = upshift(player);
+    if (g) { $("msg").textContent = g + " shift!"; $("msg").style.color = g === "Perfect" ? "#19a84a" : g === "Good" ? "#0062B8" : "#c8102e"; }
     return;
   }
-  const g = upshift(player);
-  if (g) { $("msg").textContent = g + " shift!"; $("msg").style.color = g === "Perfect" ? "#19a84a" : g === "Good" ? "#0062B8" : "#c8102e"; }
+  if (!holding) { holding = true; refreshBtn(); }
+}
+function pressUp() {
+  if (!holding) return;
+  holding = false;
+  if (state === "tree") { foul(); return; }                    // released before green = jumped the light
+  if (state === "racing" && !player.launched) launch();
+  refreshBtn();
+}
+
+function launch() {
+  launchAt = performance.now();
+  player.launched = true;
+  player.rt = (launchAt - greenAt) / 1000;
+  applyLaunch(player, liveRpm);                                // grade the RPM you released at
+  const nice = { Perfect: "Perfect launch!", Bogged: "Bogged down (too low)", Wheelspin: "Wheelspin! (too high)" }[player.launchGrade];
+  $("msg").style.color = player.launchGrade === "Perfect" ? "#19a84a" : "#c8102e";
+  $("msg").textContent = "Reaction " + player.rt.toFixed(3) + " s  |  " + Math.round(liveRpm) + " rpm: " + nice;
 }
 
 function foul() {
@@ -485,8 +548,17 @@ function updateReadouts() {
 }
 
 function loop(now) {
-  if (state !== "racing") return;
-  let dt = Math.min(0.05, (now - lastFrame) / 1000); lastFrame = now;
+  if (state !== "tree" && state !== "racing") return;
+  const dt = Math.min(0.05, (now - lastFrame) / 1000); lastFrame = now;
+  if (!player.launched) {                                      // launch control rev
+    liveRpm = holding ? Math.min(REV_MAX, liveRpm + REV_RATE * dt) : Math.max(IDLE_RPM, liveRpm - 5000 * dt);
+    player.rpm = liveRpm;
+  }
+  if (state === "tree") {
+    engineSound(liveRpm, holding ? 1 : 0.1, false);
+    drawTrack(); drawTach(liveRpm, 0, true);
+    rafId = requestAnimationFrame(loop); return;
+  }
   raceT = (now - greenAt) / 1000;
   const step = 1 / 240;
   for (let acc = 0; acc < dt; acc += step) {
@@ -495,7 +567,7 @@ function loop(now) {
       const prevD = player.d, prevT = player.t;
       stepCar(player, h);
       if (player.d >= TRACK_FT) { player.finished = true; player.et = prevT + h * (TRACK_FT - prevD) / (player.d - prevD); player.trap = player.v; }
-    } else if (!player.launched) player.rpm = IDLE_RPM + 400 * Math.min(1, raceT);
+    }
     if (raceT >= oppRT && !opp.finished) {
       opp.launched = true;
       if (opp.gear < MAX_GEAR && opp.rpm >= oppShiftTarget + (Math.random() - 0.5) * 8 && opp.cut <= 0) { upshift(opp); oppShiftTarget = selectedOpp.shift + (Math.random() - 0.5) * 300; }
@@ -506,8 +578,8 @@ function loop(now) {
     if (player.finished && opp.finished) break;
   }
   camScroll += player.v * 0.6 * dt * 10;
-  engineSound(player.rpm, player.launched && player.cut <= 0 ? 1 : 0.2, player.rpm >= ZONE.limiter - 1 && player.launched);
-  updateReadouts(); drawTrack(); drawTach(player.rpm, player.launched ? player.gear : 0);
+  engineSound(player.rpm, player.launched ? (player.cut <= 0 ? 1 : 0.2) : (holding ? 1 : 0.1), player.launched && player.rpm >= ZONE.limiter - 1);
+  updateReadouts(); drawTrack(); drawTach(player.rpm, player.launched ? player.gear : 0, !player.launched);
 
   // Auto-fail if the player never launches (10 s after green)
   if (!player.launched && raceT > 10) { finishRace(); return; }
@@ -523,6 +595,32 @@ function finishRace() {
   setTimeout(() => showResults(false), 700);
 }
 
+/* ---------- time slip: numbers for one run ---------- */
+function slipOf(c, rt) {
+  const m = c.marks, num = x => (x === undefined ? null : x);
+  return {
+    rt: num(rt), launchRpm: c.launched ? Math.round(c.launchRpm) : null, launchGrade: c.launched ? c.launchGrade : null,
+    ft60: m.ft60 ? m.ft60.t : null, zero60: m.zero60 ? m.zero60.t : null,
+    eighthT: m.eighth ? m.eighth.t : null, eighthV: m.eighth ? m.eighth.v : null,
+    et: c.finished ? c.et : null, trap: c.finished ? c.trap : null
+  };
+}
+const SLIP_ROWS = [
+  ["Reaction (s)",        r => r.rt != null ? r.rt.toFixed(3) : "\u2013"],
+  ["Launch RPM",          r => r.launchRpm ? r.launchRpm.toLocaleString() + " " + ({ Perfect: "\u2713", Bogged: "(bog)", Wheelspin: "(spin)" }[r.launchGrade] || "") : "\u2013"],
+  ["60 ft (s)",           r => r.ft60 != null ? r.ft60.toFixed(3) : "\u2013"],
+  ["0\u201360 mph (s)",   r => r.zero60 != null ? r.zero60.toFixed(3) : "\u2013"],
+  ["1/8 mile (s @ mph)",  r => r.eighthT != null ? r.eighthT.toFixed(3) + " @ " + r.eighthV.toFixed(1) : "\u2013"],
+  ["1/4 mile (s @ mph)",  r => r.et != null ? r.et.toFixed(3) + " @ " + r.trap.toFixed(1) : "\u2013"]
+];
+function renderSlip(thisRun, lastRun, oppRun) {
+  let h = "<tr><th></th><th>This run</th><th>Last run</th><th>" + selectedOpp.name + " (game)</th></tr>";
+  SLIP_ROWS.forEach(([label, f]) => {
+    h += "<tr><td>" + label + "</td><td class='you'>" + f(thisRun) + "</td><td>" + (lastRun ? f(lastRun) : "\u2013") + "</td><td>" + f(oppRun) + "</td></tr>";
+  });
+  $("slipTable").innerHTML = h;
+}
+
 function showResults(wasFoul) {
   state = "done"; clearTimers(); engineOff();
   $("msg").style.color = "";
@@ -531,14 +629,15 @@ function showResults(wasFoul) {
   let win = false;
   if (wasFoul) {
     title.textContent = "RED LIGHT: Foul"; title.className = "lose";
-    sub.textContent = "You launched before the green. In real drag racing that's an automatic loss. Wait for the green!";
+    sub.textContent = "You released before the green. In real drag racing that's an automatic loss. Hold, then release ON green!";
     ["resET", "resTrap", "resRT"].forEach(i => $(i).textContent = "-");
+    $("slipTable").innerHTML = "";
     $("resBest").textContent = "";
   } else {
     const playerCross = player.finished ? player.rt + player.et : Infinity;   // absolute time to cross the finish
     const oppCross = opp.finished ? oppRT + opp.et : Infinity;
     win = playerCross < oppCross;
-    title.textContent = win ? "YOU WIN! 🏆" : "You lost this one";
+    title.textContent = win ? "YOU WIN! \uD83C\uDFC6" : "You lost this one";
     title.className = win ? "win" : "lose";
     sub.textContent = player.finished
       ? "vs " + selectedOpp.name + " (" + selectedOpp.level + "): opponent ran " + (opp.finished ? opp.et.toFixed(3) + " s at " + opp.trap.toFixed(0) + " mph (game values)." : "DNF.")
@@ -546,7 +645,12 @@ function showResults(wasFoul) {
     $("resET").textContent = player.finished ? player.et.toFixed(3) : "-";
     $("resTrap").textContent = player.finished ? player.trap.toFixed(1) : "-";
     $("resRT").textContent = player.rt !== undefined ? player.rt.toFixed(3) : "-";
-    player.shifts.forEach((g, i) => { const s = document.createElement("span"); s.className = "chip " + g; s.textContent = (i + 1) + "→" + (i + 2) + ": " + g; chips.appendChild(s); });
+    player.shifts.forEach((g, i) => { const s = document.createElement("span"); s.className = "chip " + g; s.textContent = (i + 1) + "\u2192" + (i + 2) + ": " + g; chips.appendChild(s); });
+    // time slip: this run vs your previous run vs the opponent
+    const thisRun = slipOf(player, player.rt), oppRun = slipOf(opp, oppRT);
+    let lastRun = null; try { lastRun = JSON.parse(pref("lastRun")); } catch (e) {}
+    renderSlip(thisRun, lastRun, oppRun);
+    if (player.launched) pref("lastRun", JSON.stringify(thisRun));
     // Leaderboard: only keep a best ET from a clean (non-foul) finished run
     if (player.finished) {
       const best = loadBest(), prev = best[selectedOpp.id];
@@ -564,12 +668,18 @@ function showResults(wasFoul) {
 document.addEventListener("keydown", e => {
   if (e.code === "Space" && (state === "tree" || state === "racing")) {
     e.preventDefault();
-    if (!e.repeat) pressAction();
+    if (!e.repeat) pressDown();
   }
 });
-document.addEventListener("keyup", e => { if (e.code === "Space" && state !== "idle") e.preventDefault(); });
-$("shiftBtn").addEventListener("pointerdown", e => { e.preventDefault(); pressAction(); });
-$("shiftBtn").addEventListener("keydown", e => { if (e.code === "Space" || e.code === "Enter") e.preventDefault(); }); // key handled globally
+document.addEventListener("keyup", e => {
+  if (e.code === "Space" && state !== "idle") { e.preventDefault(); pressUp(); }
+});
+const sb = $("shiftBtn");
+sb.addEventListener("pointerdown", e => { e.preventDefault(); sb.setPointerCapture(e.pointerId); pressDown(); });
+sb.addEventListener("pointerup", e => { e.preventDefault(); pressUp(); });
+sb.addEventListener("pointercancel", () => pressUp());
+sb.addEventListener("contextmenu", e => e.preventDefault());
+sb.addEventListener("keydown", e => { if (e.code === "Space" || e.code === "Enter") e.preventDefault(); }); // key handled globally
 
 $("stageBtn").onclick = stageRace;
 $("againBtn").onclick = stageRace;
