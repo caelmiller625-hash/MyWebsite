@@ -1,0 +1,43 @@
+/* Cael's overrides for the 3 pro pages. Loaded AFTER css/styles.css so these win.
+   BYU palette: navy #002E5D, royal #0062B8, white #FFFFFF, light gray #F5F5F5 */
+:root { --navy: #002E5D; --royal: #0062B8; --gray: #F5F5F5; }
+
+body { font-size: 1.125rem; color: #212529; background: #FFFFFF; }
+
+/* Masthead: the theme dims the photo with a ::before overlay; tint it navy instead */
+header.masthead::before { background-color: var(--navy); opacity: 0.7; }
+
+/* Headings navy, links/buttons royal blue */
+h1, h2, h3, h4, h5, h6 { color: var(--navy); }
+header.masthead h1, header.masthead .subheading { color: #FFFFFF; } /* white on the navy-tinted photo */
+a { color: var(--royal); }
+a:hover { color: var(--navy); }
+.btn-primary { background-color: var(--royal); border-color: var(--royal); color: #FFFFFF; }
+.btn-primary:hover, .btn-primary:focus { background-color: var(--navy); border-color: var(--navy); color: #FFFFFF; }
+
+/* Navbar: the theme already makes it white-on-transparent on wide screens and white-with-dark-text on phones.
+   We only recolor the dark text navy (on phones, and after scrolling on desktop). */
+#mainNav .navbar-brand, #mainNav .navbar-nav > li.nav-item > a.nav-link { color: var(--navy); }
+@media (min-width: 992px) {
+  #mainNav .navbar-brand, #mainNav .navbar-nav > li.nav-item > a.nav-link { color: #FFFFFF; } /* over the masthead */
+  #mainNav.is-fixed .navbar-brand, #mainNav.is-fixed .navbar-nav > li.nav-item > a.nav-link { color: var(--navy); }
+  #mainNav.is-fixed .navbar-nav > li.nav-item > a.nav-link:hover { color: var(--royal); }
+}
+
+/* Headshot: round, ~200px */
+.headshot { width: 200px; height: 200px; object-fit: cover; border-radius: 50%; border: 4px solid var(--navy); }
+
+/* Resume sections */
+.resume-section { margin-bottom: 2rem; }
+.resume-section h2 { font-size: 1.75rem; border-bottom: 3px solid var(--royal); padding-bottom: .25rem; margin-bottom: 1rem; }
+.resume-section h3 { font-size: 1.25rem; margin-top: 1rem; margin-bottom: .25rem; }
+.employer { font-weight: 700; color: var(--royal); margin-bottom: 0; }
+.job-meta { display: block; font-size: 1rem; font-weight: 400; color: #495057; font-family: "Open Sans", sans-serif; }
+
+/* Contact buttons */
+.social-btn { min-width: 220px; padding: 1rem 2rem; font-size: 1.25rem; }
+
+/* Footer icons: navy circles */
+footer a { color: var(--navy); }
+footer a:hover { color: var(--royal); }
+footer .text-muted { color: #495057 !important; }
